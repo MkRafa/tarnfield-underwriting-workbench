@@ -4,7 +4,7 @@ A fictional commercial property and general liability intake prototype for the L
 
 ## Reviewer access
 
-Open the [deployed workbench](https://tarnfield-underwriting-workbench.olivehazel512.chatgpt.site) with the reviewer code supplied separately. The GitHub repository is private. A repository invitation is separate from the demo code.
+Open the [deployed workbench](https://tarnfield-underwriting-workbench.olivehazel512.chatgpt.site) with the reviewer code supplied separately. This repository is public. Use the separate reviewer code to open the hosted workbench.
 
 By default, both model steps run **on device** with [Transformers.js](https://huggingface.co/docs/transformers.js/en/custom_usage) and [FLAN-T5-small](https://huggingface.co/Xenova/flan-t5-small). You need a current desktop browser and a network connection for the first model download of about 100 MB. The browser caches the weights for later runs. Case evidence is sent to the app for parsing and citation validation. It is not sent to a model API. The server evaluates the rules, validates evidence and owns decisions.
 
