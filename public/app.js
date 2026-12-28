@@ -21,6 +21,7 @@ const url = c => '/api/cases/' + encodeURIComponent(c.id);
 const assistant = () => state.session?.role === 'assistant';
 const br = '<span class="stage-separator" aria-hidden="true">/</span>';
 let toastTimer;
+let inferenceWorker;
 
 function clickButton(label, action, options = {}) {
   const { style = '', data = {}, disabled = false, icon = '' } = options;
@@ -63,10 +64,10 @@ function shell(content) {
   return '<div class="shell"><aside class="sidebar">' + brand()
     + '<nav class="nav" aria-label="Workbench"><div class="nav-label">Workbench</div>' + links + '</nav>'
     + '<div class="nav-bottom"><div class="connection"><i class="dot' + (live ? ' on' : '') + '" aria-hidden="true"></i>'
-    + (live ? 'Model connected' : 'Model connection required') + '</div></div></aside>'
+    + (live?.mode === 'browser' ? 'On-device model' : live ? 'Model configured' : 'Model connection required') + '</div></div></aside>'
     + '<div class="main-column"><header class="topbar"><span class="breadcrumb">Commercial underwriting</span>'
     + '<div class="role-control"><span class="role-avatar" aria-hidden="true">' + initials(state.session.actor.name) + '</span>'
-    + '<label><span>Demo role</span><select id="role" aria-label="Demo role">'
+    + '<label><span>Demo role</span><select id="role" aria-label="Demo role"' + (state.working ? ' disabled' : '') + '>'
     + roles.map(([role, label]) => '<option value="' + role + '"' + (state.session.role === role ? ' selected' : '') + '>' + label + '</option>').join('')
     + '</select></label></div></header><main id="main" class="workspace">' + content + '</main></div></div>';
 }
@@ -196,15 +197,18 @@ function runPanel(c) {
   const failed = c.run?.status === 'failed';
   const stale = c.recommendation && !c.currentRecommendation;
   const model = state.session.model;
-  let items = model ? '<p class="small muted">Evidence extraction and a second model review use ' + esc(model.provider) + ' · ' + esc(model.model) + '.</p>'
+  let items = model?.mode === 'browser'
+    ? '<p class="small muted">Both agents run on this device. The first run downloads about 100 MB; later runs reuse the downloaded model.</p>'
+    : model ? '<p class="small muted">Evidence extraction and a second model review use ' + esc(model.provider) + ' · ' + esc(model.model) + '.</p>'
     : '<p class="small muted">A model connection is required to prepare this case.</p>';
-  if (state.working) items += '<p aria-live="polite">' + esc(state.working) + '</p>';
+  if (state.working) items += '<p data-run-progress aria-live="polite">' + esc(state.working) + '</p>';
   else if (failed) items += '<div class="banner warn">' + esc(c.run.message) + '</div>';
   else if (stale) items += '<div class="banner warn">The recommendation is from an earlier case version.</div>';
   if (!c.decision && assistant()) {
     const primary = !c.currentExtraction ? 'Run preparation' : !c.currentRecommendation ? 'Prepare recommendation' : 'Run again';
     items += '<div class="actions">' + clickButton(primary, 'run', { style: 'primary', disabled: blocked || !model })
-      + (failed && c.run.stage === 'prepare' ? clickButton('Retry preparation', 'prepare', { disabled: blocked || !model }) : '') + '</div>';
+      + (failed && c.run.stage === 'prepare' ? clickButton('Retry preparation', 'prepare', { disabled: blocked || !model }) : '')
+      + (!state.working && c.run?.driver === 'browser' && c.run.status === 'running' ? clickButton('Clear interrupted run', 'browser-cancel') : '') + '</div>';
   }
   return '<section class="panel"><header class="panel-head"><h2>Agent preparation</h2>'
     + (c.extraction ? pill(c.currentExtraction ? 'Evidence read' : 'Update pending', c.currentExtraction ? 'green' : 'orange') : '')
@@ -233,7 +237,7 @@ function recommendation(c) {
   if (!r) return '';
   return '<section class="panel"><header class="panel-head"><h2>Agent recommendation</h2>'
     + pill(c.currentRecommendation ? actionName[r.action] : 'Earlier version', r.action === 'quote' ? 'green' : 'orange') + '</header><div class="panel-body prepared">'
-    + '<p><b>' + esc(r.summary) + '</b></p><p class="muted">' + esc(r.rationale) + '</p>'
+    + '<p><b>' + esc(r.summary) + '</b></p>' + (r.rationale.trim() === r.summary.trim() ? '' : '<p class="muted">' + esc(r.rationale) + '</p>')
     + r.evidence.map(sourceLink).join('')
     + (r.followUp ? '<details><summary class="side-title">Broker follow-up draft</summary><div class="quote">' + esc(r.followUp) + '</div></details>' : '')
     + (assistant() && r.followUp && c.currentRecommendation && !c.decision ? clickButton('Log simulated follow-up', 'mutate', { data: { op: 'follow-up' } }) : '')
@@ -343,6 +347,52 @@ async function changeCase(op, payload = {}, c = state.current) {
   return next;
 }
 
+function runOnDevice(task) {
+  if (!inferenceWorker) inferenceWorker = new Worker('/inference-worker.js', { type: 'module' });
+  const worker = inferenceWorker;
+  return new Promise((resolve, reject) => {
+    let timer;
+    const cleanup = () => {
+      clearTimeout(timer);
+      worker.removeEventListener('message', message);
+      worker.removeEventListener('error', fail);
+    };
+    const fail = () => {
+      cleanup();
+      worker.terminate();
+      inferenceWorker = null;
+      reject(new Error('The browser could not load or run the on-device model. Retry with a current desktop browser and a network connection.'));
+    };
+    const message = event => {
+      if (event.data.type === 'progress') {
+        state.working = event.data.message;
+        const status = document.querySelector('[data-run-progress]');
+        if (status) status.textContent = state.working;
+      } else {
+        cleanup();
+        if (event.data.type === 'result') resolve(event.data.result);
+        else reject(new Error(event.data.message));
+      }
+    };
+    timer = setTimeout(fail, 430_000);
+    worker.addEventListener('message', message);
+    worker.addEventListener('error', fail);
+    worker.postMessage(task);
+  });
+}
+
+async function runStage(stage, c) {
+  const started = await changeCase(stage, {}, c);
+  if (!started.browserTask) return started;
+  let result;
+  try {
+    result = await runOnDevice(started.browserTask);
+  } catch (error) {
+    return changeCase('browser-result', { runId: started.browserTask.id, error: error.message }, started);
+  }
+  return changeCase('browser-result', { runId: started.browserTask.id, result }, started);
+}
+
 async function runAgent(prepareOnly = false) {
   let c = state.current;
   if (state.working || !c) return;
@@ -350,13 +400,13 @@ async function runAgent(prepareOnly = false) {
     if (!prepareOnly) {
       state.working = 'Reading documents and extracting evidence…';
       render();
-      c = await changeCase('extract', {}, c);
+      c = await runStage('extract', c);
       if (c.run?.status === 'failed') { notify(c.run.message, true); return; }
     }
     if (state.current?.id !== c.id) return;
     state.working = 'Checking rules and drafting the case recommendation…';
     render();
-    c = await changeCase('prepare', {}, c);
+    c = await runStage('prepare', c);
     notify(c.run?.status === 'failed' ? c.run.message : 'Case preparation complete.', c.run?.status === 'failed');
   } finally {
     state.working = '';
@@ -366,8 +416,10 @@ async function runAgent(prepareOnly = false) {
 
 async function start() {
   state.session = await request('/api/session');
-  state.examples = await request('/samples/manifest.json');
-  if (!state.session.locked) await reloadCases();
+  if (!state.session.locked) {
+    state.examples = await request('/samples/manifest.json');
+    await reloadCases();
+  }
   render();
 }
 function applySearch(value) {
@@ -405,6 +457,7 @@ document.addEventListener('click', async event => {
     else if (action === 'tab') { state.tab = tab; render(); }
     else if (action === 'new') openIntake();
     else if (action === 'close') dialog.close();
+    else if (action === 'browser-cancel') await changeCase(action, { runId: state.current.run.id });
     else if (action === 'source') showSource(id);
     else if (action === 'confirm') chooseEvidence(field);
     else if (action === 'add-files') modal('Add broker evidence', 'New documents create a fresh packet version. Prior evidence remains in the case.',
@@ -441,6 +494,7 @@ document.addEventListener('submit', async event => {
     const type = form.dataset.form;
     if (type === 'login') {
       state.session = await request('/api/session', { code: data.get('code') });
+      state.examples = await request('/samples/manifest.json');
       await reloadCases();
       render();
     } else if (type === 'intake') {

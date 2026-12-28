@@ -2,7 +2,11 @@
 
 A fictional commercial property and general liability intake prototype for the Lyzr challenge. The workbench takes broker PDFs and spreadsheets through source-linked agent preparation, assistant verification, and one human decision per submission.
 
-The project has an [owner-only hosted preview](https://tarnfield-underwriting-workbench.olivehazel512.chatgpt.site). Hosted model calls require a funded OpenAI API key configured as a Sites secret. Reviewer access is managed separately from this private repository.
+## Reviewer access
+
+Open the [deployed workbench](https://tarnfield-underwriting-workbench.olivehazel512.chatgpt.site) with the reviewer code supplied separately. The GitHub repository is private. A repository invitation is separate from the demo code.
+
+By default, both model steps run **on device** with [Transformers.js](https://huggingface.co/docs/transformers.js/en/custom_usage) and [FLAN-T5-small](https://huggingface.co/Xenova/flan-t5-small). You need a current desktop browser and a network connection for the first model download of about 100 MB. The browser caches the weights for later runs. Case evidence is sent to the app for parsing and citation validation. It is not sent to a model API. The server evaluates the rules, validates evidence and owns decisions.
 
 ## Try the workflow
 
@@ -18,13 +22,12 @@ Requires Node 22.13 or later. The local server uses SQLite. The Cloudflare Worke
 
 ```sh
 npm ci
-cp .env.example .env
 npm run dev
 ```
 
-Set **OPENAI_API_KEY** in the ignored `.env` for OpenAI Responses with Structured Outputs. The optional `OPENAI_MODEL` defaults to `gpt-4.1-mini`. A funded API project is required. For local Ollama, leave `OPENAI_API_KEY` empty, set `OLLAMA_BASE_URL=http://127.0.0.1:11434` and `OLLAMA_MODEL=qwen2.5:7b`, and ensure that model is installed. Open `http://127.0.0.1:4317`.
+No credentials are needed for the browser model. For alternative server-side inference, copy `.env.example` to `.env` and set **OPENAI_API_KEY** for OpenAI Responses with Structured Outputs. The optional `OPENAI_MODEL` defaults to `gpt-4.1-mini`. A funded API project is required. For local Ollama, leave `OPENAI_API_KEY` empty, set `OLLAMA_BASE_URL=http://127.0.0.1:11434` and `OLLAMA_MODEL=qwen2.5:7b`, and ensure that model is installed. Open `http://127.0.0.1:4317`.
 
-For hosting, configure the OpenAI key as a server-side secret, connect the Worker’s `DB` D1 binding and apply the migration in `drizzle/`. A durable session signing key is created in the database if `SESSION_SECRET` is unset. Set `DEMO_CODE` for a reviewer access gate on a public synthetic deployment. The two named review identities are fixed demonstration personas inside the same browser workspace. Full production identity and authority delegation are outside this scope.
+For hosting, connect the Worker’s `DB` D1 binding and apply the migration in `drizzle/`. Leave the model credential unset to use the browser model. A durable session signing key is created in the database if `SESSION_SECRET` is unset. Set `DEMO_CODE` for a reviewer access gate on a public synthetic deployment. The two named review identities are fixed demonstration personas inside the same browser workspace. Full production identity and authority delegation are outside this scope.
 
 ## Agents and rule checks
 
@@ -48,6 +51,4 @@ npm test
 node scripts/rehearse.mjs --all
 ```
 
-The regression suite uses a controlled test provider to check server behavior without credentials. The rehearsal calls the running application and uses its configured real model. It uploads the mixed packet, confirms the updated value and verifies quote, decline, referral, role enforcement, and the persisted decision record. Use `REHEARSAL_URL` and, if configured, `REHEARSAL_CODE` to check a deployed copy. `fixtures/expected.json` records known input values.
-
-The local rehearsal verified a combined referral at $10.4M, a quote at exactly $10M, a $4M synthetic hard decline, and a below-limit guide exception referral with Qwen 2.5 7B. The four automated regression tests passed.
+The regression suite uses a controlled test provider to check server behavior without credentials. The CLI rehearsal calls the running application with a configured server-side real model. To verify the default on-device model, run the Harborline workflow in the browser. It uploads the mixed packet, confirms the updated value and verifies quote, decline, referral, role enforcement, and the persisted decision record. Use `REHEARSAL_URL` and, if configured, `REHEARSAL_CODE` to check a deployed copy. `fixtures/expected.json` records known input values.

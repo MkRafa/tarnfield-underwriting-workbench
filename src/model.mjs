@@ -8,15 +8,17 @@ const summarySchema = object({
   evidence: { type: 'array', items: string },
 });
 
+export const BROWSER_MODEL = { provider: 'On-device', model: 'FLAN-T5-small', mode: 'browser' };
+
 export function modelStatus(env) {
   if (env.OPENAI_API_KEY) return { provider: 'OpenAI', model: env.OPENAI_MODEL || 'gpt-4.1-mini' };
   if (env.OLLAMA_BASE_URL && env.OLLAMA_MODEL) return { provider: 'Ollama', model: env.OLLAMA_MODEL };
-  return null;
+  return BROWSER_MODEL;
 }
 
 async function structured(env, task, instruction, input, schema) {
   const configured = modelStatus(env);
-  if (!configured) throw new Error('No model connection configured. Configure OpenAI or a running Ollama model.');
+  if (configured.mode === 'browser') throw new Error('This inference runs in the reviewer’s browser.');
   const url = configured.provider === 'OpenAI' ? 'https://api.openai.com/v1/responses' : new URL('/api/chat', env.OLLAMA_BASE_URL).href;
   const messages = [{ role: 'system', content: instruction }, { role: 'user', content: JSON.stringify(input) }];
   const remote = configured.provider === 'OpenAI';

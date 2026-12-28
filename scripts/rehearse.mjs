@@ -25,7 +25,11 @@ async function stage(c, op, data = {}, expected = 200) {
 }
 
 const session = await request('/api/session');
-if (session.locked) await request('/api/session', { code: process.env.REHEARSAL_CODE });
+const active = session.locked ? await request('/api/session', { code: process.env.REHEARSAL_CODE }) : session;
+if (active.model?.mode === 'browser') {
+  console.error('For the on-device model, rehearse in the browser. The CLI rehearsal uses Ollama or OpenAI.');
+  process.exit(2);
+}
 await request('/api/cases');
 const results = {};
 const mixedFile = new URL('../public/samples/TN-1042/', import.meta.url);

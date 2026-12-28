@@ -1,7 +1,7 @@
 import { assets, examples } from 'tarnfield:assets';
 import { ACTORS, FIELDS, addDocuments, assess, caseView, collectCandidates, event, inputId, makeCase, normalized, recordDecision, sourceSupports } from './domain.mjs';
 import { DOCUMENT_TYPES, FILE_LIMIT, PACKET_LIMIT, documentType, readDocument } from './documents.mjs';
-import { extract, modelStatus, prepare } from './model.mjs';
+import { BROWSER_MODEL, extract, modelStatus, prepare } from './model.mjs';
 import { createStorage } from './storage.mjs';
 import { newSession, readSession, setSession } from './session.mjs';
 
@@ -11,7 +11,7 @@ const problem = (error, status) => json({ error }, status);
 const noAccess = () => problem('Switch to the appropriate demo role to perform this action.', 403);
 const clean = (value, size) => typeof value === 'string' ? value.trim().slice(0, size) : '';
 const bytesFrom = base64 => Uint8Array.from(atob(base64), character => character.charCodeAt(0));
-const runActive = c => c.run?.status === 'running' && Date.now() - Date.parse(c.run.startedAt) < 180_000;
+const runActive = c => c.run?.status === 'running' && Date.now() - Date.parse(c.run.startedAt) < (c.run.driver === 'browser' ? 480_000 : 180_000);
 
 function asset(path) {
   return Object.hasOwn(assets, path) ? assets[path] : null;
@@ -139,8 +139,98 @@ async function saveUploads(store, workspace, uploads, version) {
   return documents;
 }
 
+function completeExtraction(c, parsed, result) {
+  c.sources = parsed.sources;
+  c.candidates = collectCandidates(result.result, parsed.promptSources);
+  c.extraction = {
+    id: c.run.id, provider: result.provider, model: result.model, packetVersion: c.packetVersion,
+    warnings: parsed.warnings, at: new Date().toISOString(),
+  };
+  c.status = 'review';
+  event(c, system, 'Evidence extracted', c.candidates.length + ' cited observations', { run: c.extraction, candidates: c.candidates });
+}
+
+function completePreparation(c, assessment, result) {
+  c.recommendation = { id: c.run.id, ...result, inputId: inputId(c), packetVersion: c.packetVersion, at: new Date().toISOString(), guide: assessment.guide };
+  c.status = assessment.hold ? 'waiting' : 'review';
+  event(c, system, 'Recommendation prepared', c.recommendation.action, { recommendation: c.recommendation, rules: assessment.rules });
+}
+
+function failRun(c, error) {
+  const message = error.name === 'TimeoutError' || error.name === 'AbortError'
+    ? 'The model run timed out. Retry this step when the provider is ready.'
+    : clean(error.message, 240) || 'The agent run failed.';
+  c.run = { id: c.run.id, stage: c.run.stage, driver: c.run.driver, startedAt: c.run.startedAt, status: 'failed', endedAt: new Date().toISOString(), message };
+  event(c, system, 'Agent run failed', message, { runId: c.run.id, stage: c.run.stage });
+}
+
+function succeedRun(c) {
+  c.run = { id: c.run.id, stage: c.run.stage, driver: c.run.driver, startedAt: c.run.startedAt, status: 'succeeded', endedAt: new Date().toISOString() };
+}
+
+function sentence(text) {
+  const value = clean(text, 450).replace(/\s+/g, ' ');
+  return value && /[.!?]$/.test(value) ? value : value ? value + '.' : '';
+}
+
+function browserInputs(c) {
+  const assessment = assess(c);
+  const notable = assessment.rules.find(rule => rule.severity === assessment.action);
+  const blocker = assessment.alerts.find(alert => alert.severity === 'blocker');
+  const conflict = assessment.facts.tiv.state === 'conflict';
+  const statements = [];
+  if (assessment.action === 'refer' && notable) {
+    statements.push(notable.id === 'AUTH-TIV-01'
+      ? 'The verified total insured value exceeds the standard underwriting authority. The underwriter should refer the full submission for higher authority. ' + notable.detail
+      : 'The requested risk needs an exception to the appetite guide. The underwriter should refer the submission. ' + notable.label + '.');
+  }
+  if (assessment.action === 'decline' && notable) statements.push(notable.label + '. ' + notable.detail);
+  if (assessment.action === 'review' && blocker) statements.push(blocker.detail);
+  if (assessment.action === 'quote') statements.push('The available evidence is within the synthetic appetite and standard authority rules.');
+  const followUp = conflict
+    ? 'Please confirm which total insured value underwriting should use and share the current location schedule.'
+    : blocker ? 'Please provide the evidence needed to verify the ' + FIELDS[blocker.field].toLowerCase() + '.'
+    : '';
+  const evidence = [...new Set([notable?.sourceId, ...Object.values(assessment.facts)
+    .flatMap(fact => [fact.sourceId, ...fact.candidates.map(item => item.sourceId)])].filter(Boolean))].slice(0, 9);
+  return { input: { narrative: statements.join(' '), followUp }, evidence, assessment };
+}
+
+async function finishBrowser(store, session, c, payload) {
+  if (c.run?.driver !== 'browser' || c.run.status !== 'running' || c.run.id !== payload.runId) {
+    return problem('This browser run has already ended. Refresh the case to continue.', 409);
+  }
+  if (!runActive(c) && !payload.error) return problem('This browser run expired. Start a new run.', 409);
+  try {
+    if (payload.error) throw new Error(clean(payload.error, 220) || 'The browser model run failed.');
+    if (c.run.stage === 'extract') {
+      const facts = payload.result?.facts;
+      if (!Array.isArray(facts) || facts.length > 60 || facts.some(fact => typeof fact?.field !== 'string' || typeof fact?.value !== 'string' || fact.value.length > 180 || typeof fact?.sourceId !== 'string')) {
+        throw new Error('The browser model returned an invalid evidence response.');
+      }
+      const ids = new Set(c.run.sourceIds);
+      completeExtraction(c, {
+        sources: c.sources, promptSources: c.sources.filter(source => ids.has(source.id)), warnings: c.run.warnings,
+      }, { ...BROWSER_MODEL, result: { facts } });
+    } else {
+      const { input, evidence, assessment } = browserInputs(c);
+      const modelSummary = sentence(payload.result?.summary);
+      if (!modelSummary) throw new Error('The browser model returned no review summary. Retry the preparation step.');
+      const draft = sentence(payload.result?.followUp);
+      const followUp = input.followUp ? (draft.length >= 18 ? draft : input.followUp) : '';
+      completePreparation(c, assessment, {
+        provider: BROWSER_MODEL.provider, model: BROWSER_MODEL.model, action: assessment.action,
+        summary: sentence(input.narrative), rationale: modelSummary, followUp, evidence,
+      });
+    }
+    succeedRun(c);
+  } catch (error) { failRun(c, error); }
+  if (!await store.save(session.workspace, c)) return problem('The case changed before this run finished. Refresh to see the latest results.', 409);
+  return json(caseView(c));
+}
+
 async function execution(env, store, session, c, stage) {
-  if (!modelStatus(env)) return problem('The hosted model is not connected yet. Set OPENAI_API_KEY or run the project with Ollama.', 503);
+  const browser = modelStatus(env).mode === 'browser';
   if (c.events.filter(item => item.type === 'Agent run started').length >= 24) return problem('This demo case has reached its model-run limit. Start a fresh case to continue.', 429);
   if (stage === 'prepare' && c.extraction?.packetVersion !== c.packetVersion) {
     return problem('Extract the current packet before preparing the recommendation.', 409);
@@ -148,33 +238,29 @@ async function execution(env, store, session, c, stage) {
   const actor = ACTORS[session.role];
   const id = crypto.randomUUID();
   const pretty = stage === 'extract' ? 'Evidence extraction' : 'Case preparation';
-  c.run = { id, stage, status: 'running', startedAt: new Date().toISOString() };
+  c.run = { id, stage, driver: browser ? 'browser' : 'server', status: 'running', startedAt: new Date().toISOString() };
   event(c, actor, 'Agent run started', pretty, { id, stage, packetVersion: c.packetVersion });
   if (!await store.save(session.workspace, c)) return problem('The case changed. Refresh to continue.', 409);
   try {
     if (stage === 'extract') {
       const parsed = await parsePacket(store, session.workspace, c);
+      if (browser) {
+        const promptSources = parsed.promptSources.slice(0, 50);
+        c.sources = [...new Map([...promptSources, ...parsed.sources].map(source => [source.id, source])).values()].slice(0, 140);
+        c.run.sourceIds = promptSources.map(source => source.id);
+        c.run.warnings = parsed.warnings;
+        if (!await store.save(session.workspace, c)) return problem('The packet changed while it was being read.', 409);
+        return json({ ...caseView(c), browserTask: { id, stage, sources: promptSources.map(({ id, text }) => ({ id, text })) } });
+      }
       const result = await extract(env, parsed.promptSources);
-      c.sources = parsed.sources;
-      c.candidates = collectCandidates(result.result, parsed.promptSources);
-      c.extraction = { id, provider: result.provider, model: result.model, packetVersion: c.packetVersion, warnings: parsed.warnings, at: new Date().toISOString() };
-      c.status = 'review';
-      event(c, system, 'Evidence extracted', c.candidates.length + ' cited observations', { run: c.extraction, candidates: c.candidates });
+      completeExtraction(c, parsed, result);
     } else {
+      if (browser) return json({ ...caseView(c), browserTask: { id, stage, ...browserInputs(c).input } });
       const assessment = assess(c);
-      const result = await prepare(env, assessment, c.coverages, c.label);
-      c.recommendation = { id, ...result, inputId: inputId(c), packetVersion: c.packetVersion, at: new Date().toISOString(), guide: assessment.guide };
-      c.status = assessment.hold ? 'waiting' : 'review';
-      event(c, system, 'Recommendation prepared', c.recommendation.action, { recommendation: c.recommendation, rules: assessment.rules });
+      completePreparation(c, assessment, await prepare(env, assessment, c.coverages, c.label));
     }
-    c.run = { ...c.run, status: 'succeeded', endedAt: new Date().toISOString() };
-  } catch (error) {
-    const message = error.name === 'TimeoutError' || error.name === 'AbortError'
-      ? 'The model run timed out. Retry this step when the provider is ready.'
-      : clean(error.message, 240) || 'The agent run failed.';
-    c.run = { ...c.run, status: 'failed', endedAt: new Date().toISOString(), message };
-    event(c, system, 'Agent run failed', message, { runId: id, stage });
-  }
+    succeedRun(c);
+  } catch (error) { failRun(c, error); }
   if (!await store.save(session.workspace, c)) return problem('The case changed before this run finished. Refresh to see the latest results.', 409);
   return json(caseView(c));
 }
@@ -189,6 +275,11 @@ async function handleCase(request, env, store, session, match) {
   const actor = ACTORS[session.role];
   if ((operation === 'decision') !== (session.role === 'underwriter')) return noAccess();
   if (c.decision) return problem('A decision is already recorded for this submission.', 409);
+  if (operation === 'browser-result' || operation === 'browser-cancel') {
+    const payload = await request.json();
+    if (payload.revision !== c.revision) return problem('This submission changed. Refresh before trying again.', 409);
+    return finishBrowser(store, session, c, operation === 'browser-cancel' ? { ...payload, error: 'The reviewer canceled the browser model run.' } : payload);
+  }
   if (runActive(c)) return problem('An agent run is in progress. Refresh when it finishes.', 409);
 
   if (operation === 'upload') {
@@ -297,13 +388,15 @@ export default {
     try {
       if (url.pathname.startsWith('/api/')) return await api(request, env, url);
       const path = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
+      if (path.startsWith('/samples/') && env.DEMO_CODE && !await readSession(env, request)) return problem('Enter the reviewer code first.', 401);
       const file = asset(path);
       if (!file) return new Response('Not found', { status: 404 });
+      const runtimePolicy = path === '/inference-worker.js' ? "script-src 'self' blob: 'wasm-unsafe-eval' https://cdn.jsdelivr.net;" : "script-src 'self';";
       return new Response(bytesFrom(file.data), {
         headers: {
           'Content-Type': file.mime, 'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'no-cache',
-          'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'",
+          'Content-Security-Policy': "default-src 'self'; " + runtimePolicy + " worker-src 'self' blob:; img-src 'self' data:; connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'",
         },
       });
     } catch (error) {

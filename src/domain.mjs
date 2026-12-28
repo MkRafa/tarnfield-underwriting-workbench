@@ -96,7 +96,15 @@ export function collectCandidates(reply, sources) {
     }
   }
   for (const item of reply.facts) add(item.field, item.value, item.sourceId);
+  const explicitLabels = {
+    insured: 'Named insured', industry: 'Business activity', state: 'Operating state',
+    building: 'Building type', claims: 'Claims history',
+  };
   for (const source of sources) {
+    for (const [field, label] of Object.entries(explicitLabels)) {
+      const match = new RegExp('(?:^|\\n)\\s*' + label + ' *: *([^\\n]+)', 'i').exec(source.text);
+      if (match && !/^(?:unknown|missing|n\/a|none provided)$/i.test(match[1].trim())) add(field, match[1], source.id);
+    }
     const labels = /(?:total insured value|total insurable value|\bTIV\b)\s*(?:[:|=]|is)\s*(\$?\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*(?:million|thousand|m|k)\b)?)/gi;
     for (const match of source.text.matchAll(labels)) add('tiv', match[1], source.id);
   }

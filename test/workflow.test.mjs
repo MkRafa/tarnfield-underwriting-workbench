@@ -147,3 +147,51 @@ test('a provider failure is recorded and retry retains the case and original doc
   assert.equal(c.documents.length, 4);
   assert.equal(c.events.filter(event => event.type === 'Agent run failed').length, 1);
 });
+
+test('the web model requires no API key, binds results to a single case revision, and preserves authority', async t => {
+  const { env, close } = environment();
+  t.after(close);
+  delete env.OPENAI_API_KEY;
+  const api = client(env);
+  const session = await api.call('/api/session');
+  assert.equal(session.model.mode, 'browser');
+
+  let c = await fresh(api, 'TN-1042');
+  c = await api.act(c, 'extract');
+  assert.equal(c.browserTask.stage, 'extract');
+  const source = c.browserTask.sources.find(item => item.text.includes('Business activity'));
+  assert(source);
+  await api.act(c, 'browser-result', { runId: 'different-run', result: { facts: [] } }, 409);
+  c = await api.act(c, 'browser-result', {
+    runId: c.browserTask.id,
+    result: { facts: [
+      { field: 'industry', sourceId: source.id, value: 'Wholesale distribution' },
+      { field: 'state', sourceId: source.id, value: 'CA' },
+    ] },
+  });
+  assert.equal(c.extraction.provider, 'On-device');
+  assert.equal(c.assessment.facts.state.value, 'IL');
+  assert.equal(c.assessment.facts.tiv.state, 'conflict');
+  const preparing = await api.act(c, 'prepare');
+  assert.equal(preparing.browserTask.stage, 'prepare');
+  c = await api.act(preparing, 'browser-result', {
+    runId: preparing.browserTask.id,
+    result: { action: 'quote', summary: 'Two values need reconciliation.', followUp: 'Please confirm the current insured value.' },
+  });
+  assert.equal(c.recommendation.action, 'review');
+  assert.equal(c.recommendation.provider, 'On-device');
+});
+
+test('a reviewer code protects both the API and the sample files', async t => {
+  const { env, close } = environment();
+  t.after(close);
+  env.DEMO_CODE = 'test-reviewer-code';
+  const api = client(env);
+  assert.equal((await api.call('/api/session')).locked, true);
+  await api.call('/samples/manifest.json', undefined, 401);
+  await api.call('/api/session', { code: 'incorrect' }, 401);
+  await api.call('/api/session', { code: env.DEMO_CODE });
+  const samples = await api.call('/samples/manifest.json');
+  assert.equal(samples.length, 5);
+  assert.equal((await api.call('/api/cases')).length, 5);
+});
