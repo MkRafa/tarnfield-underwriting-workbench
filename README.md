@@ -2,6 +2,8 @@
 
 A fictional commercial property and general liability intake prototype for the Lyzr challenge. The workbench takes broker PDFs and spreadsheets through source-linked agent preparation, assistant verification, and one human decision per submission.
 
+The project has an [owner-only hosted preview](https://tarnfield-underwriting-workbench.olivehazel512.chatgpt.site). Hosted model calls require a funded OpenAI API key configured as a Sites secret. Reviewer access is managed separately from this private repository.
+
 ## Try the workflow
 
 1. Open **Harborline Supply Co.** in the submission queue as **Assistant · Nora Bennett**. Run preparation. The application and schedule cite $9.8M and $10.4M for the same values. Property shows a quote blocker while GL stays visible in the same case.
@@ -47,3 +49,5 @@ node scripts/rehearse.mjs --all
 ```
 
 The regression suite uses a controlled test provider to check server behavior without credentials. The rehearsal calls the running application and uses its configured real model. It uploads the mixed packet, confirms the updated value and verifies quote, decline, referral, role enforcement, and the persisted decision record. Use `REHEARSAL_URL` and, if configured, `REHEARSAL_CODE` to check a deployed copy. `fixtures/expected.json` records known input values.
+
+The local rehearsal verified a combined referral at $10.4M, a quote at exactly $10M, a $4M synthetic hard decline, and a below-limit guide exception referral with Qwen 2.5 7B. The four automated regression tests passed.
