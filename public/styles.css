@@ -202,12 +202,6 @@ dialog::backdrop { background: #10243980; }
 .toast { position: fixed; z-index: 4; bottom: 20px; right: 23px; max-width: min(380px, calc(100vw - 35px)); background: var(--nav); color: white; padding: .7rem .95rem; border-radius: 7px; box-shadow: 0 5px 20px #10294230; font-size: .87rem; }
 .toast.error { background: #813940; }
 .launch { min-height: 100vh; display: grid; place-content: center; padding: 20px; color: var(--ink); text-align: left; }
-.launch panel, .login { width: min(410px, calc(100vw - 40px)); padding: 23px; }
-.login .brand { padding: 0 0 8px; }
-.login .brand-name { color: var(--ink); }
-.login .brand-sub { color: var(--muted); }
-.login h1 { font-size: 2rem; margin-bottom: .5rem; }
-.login .fields { margin-top: 1rem; }
 @media (max-width: 1060px) {
   .shell { grid-template-columns: 185px minmax(0, 1fr); }
   .sidebar { padding: 20px 11px; }

@@ -182,16 +182,13 @@ test('the web model requires no API key, binds results to a single case revision
   assert.equal(c.recommendation.provider, 'On-device');
 });
 
-test('a reviewer code protects both the API and the sample files', async t => {
+test('a new visitor can open the sample queue without a password', async t => {
   const { env, close } = environment();
   t.after(close);
-  env.DEMO_CODE = 'test-reviewer-code';
+  env.DEMO_CODE = 'previous-reviewer-code';
   const api = client(env);
-  assert.equal((await api.call('/api/session')).locked, true);
-  await api.call('/samples/manifest.json', undefined, 401);
-  await api.call('/api/session', { code: 'incorrect' }, 401);
-  await api.call('/api/session', { code: env.DEMO_CODE });
-  const samples = await api.call('/samples/manifest.json');
-  assert.equal(samples.length, 5);
+  assert.equal((await api.call('/samples/manifest.json')).length, 5);
+  await api.call('/api/cases', undefined, 401);
+  assert.equal((await api.call('/api/session')).role, 'assistant');
   assert.equal((await api.call('/api/cases')).length, 5);
 });

@@ -25,8 +25,7 @@ async function stage(c, op, data = {}, expected = 200) {
 }
 
 const session = await request('/api/session');
-const active = session.locked ? await request('/api/session', { code: process.env.REHEARSAL_CODE }) : session;
-if (active.model?.mode === 'browser') {
+if (session.model?.mode === 'browser') {
   console.error('For the on-device model, rehearse in the browser. The CLI rehearsal uses Ollama or OpenAI.');
   process.exit(2);
 }

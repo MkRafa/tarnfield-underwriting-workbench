@@ -282,15 +282,8 @@ function detail(c) {
     + '<aside class="stack" aria-label="Case preparation and decision">' + runPanel(c) + readiness(c) + recommendation(c) + decisionPanel(c) + '</aside></div>';
 }
 
-function login() {
-  return '<main class="launch" id="main"><section class="panel login">' + brand()
-    + '<h1>Reviewer access</h1><p class="muted">Enter the demo code supplied with the submission.</p>'
-    + '<form class="fields" data-form="login"><label>Access code<input type="password" name="code" required autocomplete="current-password"></label>'
-    + '<button class="button primary">Open workbench</button></form></section></main>';
-}
-
 function render() {
-  if (!state.session || state.session.locked) { app.innerHTML = login(); return; }
+  if (!state.session) return;
   const view = state.current ? detail(state.current) : state.page === 'samples' ? samples() : state.page === 'guide' ? guide() : queue();
   app.innerHTML = shell(view);
 }
@@ -416,10 +409,8 @@ async function runAgent(prepareOnly = false) {
 
 async function start() {
   state.session = await request('/api/session');
-  if (!state.session.locked) {
-    state.examples = await request('/samples/manifest.json');
-    await reloadCases();
-  }
+  state.examples = await request('/samples/manifest.json');
+  await reloadCases();
   render();
 }
 function applySearch(value) {
@@ -492,12 +483,7 @@ document.addEventListener('submit', async event => {
   try {
     const data = new FormData(form);
     const type = form.dataset.form;
-    if (type === 'login') {
-      state.session = await request('/api/session', { code: data.get('code') });
-      state.examples = await request('/samples/manifest.json');
-      await reloadCases();
-      render();
-    } else if (type === 'intake') {
+    if (type === 'intake') {
       const created = await request('/api/cases', data);
       dialog.close();
       await reloadCases();

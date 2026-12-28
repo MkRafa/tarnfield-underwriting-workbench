@@ -346,7 +346,6 @@ async function api(request, env, url) {
   const session = await readSession(env, request);
   const path = url.pathname;
   if (path === '/api/session' && request.method === 'GET') {
-    if (!session && env.DEMO_CODE) return json({ locked: true });
     const actor = session || newSession();
     return json({
       role: actor.role, actor: ACTORS[actor.role], model: modelStatus(env),
@@ -354,7 +353,6 @@ async function api(request, env, url) {
   }
   if (path === '/api/session' && request.method === 'POST') {
     const input = await request.json();
-    if (!session && env.DEMO_CODE && input.code !== env.DEMO_CODE) return problem('Enter the reviewer access code.', 401);
     const identity = session || newSession();
     if (['assistant', 'underwriter'].includes(input.role)) identity.role = input.role;
     return json({ role: identity.role, actor: ACTORS[identity.role], model: modelStatus(env) }, 200, {
@@ -388,7 +386,6 @@ export default {
     try {
       if (url.pathname.startsWith('/api/')) return await api(request, env, url);
       const path = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
-      if (path.startsWith('/samples/') && env.DEMO_CODE && !await readSession(env, request)) return problem('Enter the reviewer code first.', 401);
       const file = asset(path);
       if (!file) return new Response('Not found', { status: 404 });
       const runtimePolicy = path === '/inference-worker.js' ? "script-src 'self' blob: 'wasm-unsafe-eval' https://cdn.jsdelivr.net;" : "script-src 'self';";
