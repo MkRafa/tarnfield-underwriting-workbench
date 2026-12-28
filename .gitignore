@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.data/
+.env
+.env.*
+!.env.example
+.openai/local.json
+.openai/*.local.json
+*.log
+.DS_Store
+.generated/

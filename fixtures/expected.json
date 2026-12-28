@@ -1,0 +1,42 @@
+{
+  "TN-1042": {
+    "industry": "Wholesale distribution",
+    "state": "IL",
+    "building": "Masonry",
+    "application": 9800000,
+    "schedule": 10400000,
+    "claims": ""
+  },
+  "TN-1041": {
+    "industry": "Light manufacturing",
+    "state": "OH",
+    "building": "Masonry",
+    "application": 10000000,
+    "schedule": 10000000,
+    "claims": "No losses reported"
+  },
+  "TN-1040": {
+    "industry": "Warehousing",
+    "state": "FL",
+    "building": "Masonry",
+    "application": 4000000,
+    "schedule": 4000000,
+    "claims": "No losses reported"
+  },
+  "TN-1039": {
+    "industry": "Professional services",
+    "state": "PA",
+    "building": "",
+    "application": null,
+    "schedule": null,
+    "claims": "No losses reported"
+  },
+  "TN-1038": {
+    "industry": "Light manufacturing",
+    "state": "IN",
+    "building": "Frame",
+    "application": 5600000,
+    "schedule": 5600000,
+    "claims": "No losses reported"
+  }
+}
